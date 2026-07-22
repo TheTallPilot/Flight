@@ -1,0 +1,863 @@
+<title>Virtual Wind Tunnel — Airfoil CFD</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root{
+    color-scheme: dark;
+    --bg:#080b10;
+    --bg2:#0a0e14;
+    --panel:#0e141c;
+    --panel2:#121a24;
+    --line:#1e2a38;
+    --line-soft:#151f2b;
+    --ink:#c9d6e2;
+    --ink-dim:#7c8da0;
+    --ink-faint:#4d5c6e;
+    --amber:#ffb020;
+    --amber-dim:#a9741a;
+    --cyan:#38bdf8;
+    --good:#3ddc97;
+    --warn:#ff6b5e;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 700px at 70% -10%, #0d1620 0%, transparent 60%),
+      var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;
+    line-height:1.4;
+  }
+  .wrap{
+    max-width:1400px;
+    margin:0 auto;
+    padding:20px 22px 40px;
+  }
+
+  /* ---------- header ---------- */
+  header.top{
+    display:flex;align-items:baseline;justify-content:space-between;
+    gap:16px;flex-wrap:wrap;
+    padding-bottom:16px;margin-bottom:18px;
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+  .brand h1{
+    font-size:clamp(18px,2.4vw,24px);
+    font-weight:650;letter-spacing:-.01em;margin:0;
+    text-wrap:balance;
+  }
+  .brand .kicker{
+    font-family:var(--mono);
+    font-size:11px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--amber);
+    display:flex;align-items:center;gap:8px;
+  }
+  .brand .kicker::before{
+    content:"";width:7px;height:7px;border-radius:50%;
+    background:var(--amber);box-shadow:0 0 10px 1px var(--amber);
+    animation:pulse 2.6s ease-in-out infinite;
+  }
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .subtitle{color:var(--ink-dim);font-size:13px;max-width:52ch}
+
+  /* ---------- layout ---------- */
+  .stage{ display:flex; flex-direction:column; gap:18px; }
+  .controls{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(238px,1fr));
+    gap:16px;align-items:start;
+  }
+
+  /* ---------- tunnel ---------- */
+  .tunnel{
+    position:relative;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:#04070b;
+    overflow:hidden;
+    box-shadow: inset 0 0 0 1px #000, 0 20px 50px -30px #000;
+  }
+  .tunnel canvas{
+    display:block;width:100%;height:auto;
+    image-rendering:auto;
+  }
+  /* HUD overlay */
+  .hud{
+    position:absolute;inset:0;pointer-events:none;
+    font-family:var(--mono);
+  }
+  .hud .corner{
+    position:absolute;padding:9px 11px;
+    background:linear-gradient(180deg, rgba(6,10,14,.82), rgba(6,10,14,.55));
+    border:1px solid var(--line-soft);border-radius:8px;
+    backdrop-filter: blur(3px);
+  }
+  .hud .tl{top:12px;left:12px}
+  .hud .tr{top:12px;right:12px;text-align:right}
+  .hud .bl{bottom:12px;left:12px}
+  .telem-row{display:flex;gap:14px}
+  .telem{min-width:64px}
+  .telem .lab{font-size:9.5px;letter-spacing:.14em;color:var(--ink-faint);text-transform:uppercase}
+  .telem .val{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em;line-height:1.15}
+  .telem .val small{font-size:11px;color:var(--ink-dim);font-weight:400}
+  .telem .val.cl{color:var(--cyan)}
+  .telem .val.cd{color:var(--amber)}
+  .flowmark{font-size:10px;color:var(--ink-dim);letter-spacing:.1em}
+  .flowmark b{color:var(--ink)}
+  /* legend / colorbar */
+  .legend{
+    position:absolute;bottom:12px;right:12px;
+    background:rgba(6,10,14,.78);border:1px solid var(--line-soft);
+    border-radius:8px;padding:8px 10px;backdrop-filter:blur(3px);
+    font-family:var(--mono);
+  }
+  .legend .lname{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px}
+  .legend .bar{height:8px;width:150px;border-radius:3px;border:1px solid #0006}
+  .legend .ticks{display:flex;justify-content:space-between;font-size:9px;color:var(--ink-faint);margin-top:3px}
+
+  /* stall flag */
+  .stallflag{
+    position:absolute;top:12px;left:50%;transform:translateX(-50%);
+    font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+    color:#0a0e14;background:var(--warn);
+    padding:5px 12px;border-radius:20px;font-weight:700;
+    opacity:0;transition:opacity .25s;box-shadow:0 0 20px -4px var(--warn);
+  }
+  .stallflag.on{opacity:1}
+
+  /* ---------- control rail ---------- */
+  .rail{display:flex;flex-direction:column;gap:14px}
+  .card{
+    background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--line);border-radius:12px;
+    padding:14px 15px;
+  }
+  .card > h2{
+    font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--ink-dim);margin:0 0 12px;font-weight:600;
+    display:flex;align-items:center;gap:8px;
+  }
+  .card > h2::after{content:"";flex:1;height:1px;background:var(--line-soft)}
+
+  .ctrl{margin-bottom:15px}
+  .ctrl:last-child{margin-bottom:0}
+  .ctrl .head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px}
+  .ctrl .head label{font-size:12.5px;color:var(--ink)}
+  .ctrl .head .num{
+    font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums;
+    color:var(--amber);font-weight:600;
+  }
+  .ctrl .head .num small{color:var(--ink-faint);font-size:10px;font-weight:400}
+
+  input[type=range]{
+    -webkit-appearance:none;appearance:none;width:100%;height:22px;
+    background:transparent;cursor:pointer;margin:0;
+  }
+  input[type=range]::-webkit-slider-runnable-track{
+    height:4px;border-radius:3px;
+    background:linear-gradient(90deg,var(--amber-dim),var(--amber) 60%,var(--line) 60%);
+  }
+  input[type=range]::-moz-range-track{height:4px;border-radius:3px;background:var(--line)}
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;
+    width:16px;height:16px;border-radius:50%;margin-top:-6px;
+    background:var(--ink);border:2px solid var(--amber);
+    box-shadow:0 0 0 3px rgba(255,176,32,.14);
+  }
+  input[type=range]::-moz-range-thumb{
+    width:15px;height:15px;border-radius:50%;
+    background:var(--ink);border:2px solid var(--amber);
+  }
+  input[type=range]:focus-visible{outline:none}
+  input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(56,189,248,.35)}
+
+  /* segmented + buttons */
+  .seg{display:grid;grid-auto-flow:column;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{
+    font-family:var(--mono);font-size:11px;letter-spacing:.03em;
+    padding:8px 4px;background:transparent;color:var(--ink-dim);
+    border:none;border-right:1px solid var(--line);cursor:pointer;transition:.15s;
+  }
+  .seg button:last-child{border-right:none}
+  .seg button:hover{color:var(--ink);background:var(--line-soft)}
+  .seg button.active{background:var(--amber);color:#0a0e14;font-weight:700}
+
+  .btnrow{display:flex;gap:8px}
+  .btn{
+    flex:1;font-family:var(--sans);font-size:12.5px;font-weight:550;
+    padding:9px 10px;border-radius:8px;cursor:pointer;transition:.15s;
+    background:var(--panel);color:var(--ink);border:1px solid var(--line);
+    display:flex;align-items:center;justify-content:center;gap:6px;
+  }
+  .btn:hover{border-color:var(--amber);color:#fff}
+  .btn.primary{background:var(--amber);color:#0a0e14;border-color:var(--amber);font-weight:650}
+  .btn.primary:hover{background:#ffc247}
+
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .chip{
+    font-family:var(--sans);font-size:12px;text-align:left;
+    padding:8px 10px;border-radius:8px;cursor:pointer;transition:.15s;
+    background:var(--panel);border:1px solid var(--line);color:var(--ink);
+  }
+  .chip:hover{border-color:var(--cyan)}
+  .chip small{display:block;color:var(--ink-faint);font-size:10px;font-family:var(--mono);margin-top:2px}
+
+  /* lift curve */
+  .curvewrap{position:relative}
+  #liftCurve{display:block;width:100%;height:auto;border-radius:8px}
+  .curvelabels{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:4px;letter-spacing:.08em}
+
+  footer{
+    margin-top:26px;padding-top:16px;border-top:1px solid var(--line);
+    color:var(--ink-faint);font-size:11.5px;line-height:1.6;
+    font-family:var(--mono);letter-spacing:.02em;
+  }
+  footer b{color:var(--ink-dim);font-weight:600}
+  .hint{color:var(--ink-dim);font-size:11px;margin-top:8px;line-height:1.5}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div>
+        <div class="kicker">Live CFD · Lattice-Boltzmann D2Q9</div>
+        <h1>Virtual Wind Tunnel</h1>
+      </div>
+    </div>
+    <p class="subtitle">A real fluid solver running in your browser. Sweep the angle of attack and watch circulation, wake turbulence, and flow separation develop around a live NACA airfoil.</p>
+  </header>
+
+  <div class="stage">
+    <!-- ============ TUNNEL ============ -->
+    <section class="tunnel">
+      <canvas id="sim" width="440" height="170"></canvas>
+      <div class="hud">
+        <div class="corner tl">
+          <div class="telem-row">
+            <div class="telem"><div class="lab">Lift  C<sub>L</sub></div><div class="val cl" id="tCl">0.00</div></div>
+            <div class="telem"><div class="lab">Drag  C<sub>D</sub></div><div class="val cd" id="tCd">0.00</div></div>
+            <div class="telem"><div class="lab">L / D</div><div class="val" id="tLD">0.0</div></div>
+          </div>
+        </div>
+        <div class="corner tr">
+          <div class="telem"><div class="lab">Angle of attack</div><div class="val" id="tAoa">6.0<small>°</small></div></div>
+        </div>
+        <div class="corner bl">
+          <div class="flowmark">FLOW&nbsp;→&nbsp;&nbsp;Re&nbsp;<b id="tRe">—</b>&nbsp;&nbsp;·&nbsp;&nbsp;M&nbsp;<b id="tMach">—</b></div>
+        </div>
+        <div class="legend">
+          <div class="lname" id="legName">Vorticity</div>
+          <div class="bar" id="legBar"></div>
+          <div class="ticks"><span id="legLo">CW</span><span id="legHi">CCW</span></div>
+        </div>
+        <div class="stallflag" id="stallFlag">⚠ Flow separated · Stall</div>
+      </div>
+    </section>
+
+    <!-- ============ CONTROLS ============ -->
+    <div class="controls">
+      <div class="card">
+        <h2>Flight controls</h2>
+
+        <div class="ctrl">
+          <div class="head"><label for="aoa">Angle of attack</label><span class="num" id="aoaN">6.0<small>°</small></span></div>
+          <input type="range" id="aoa" min="-18" max="18" step="0.5" value="6" />
+        </div>
+
+        <div class="ctrl">
+          <div class="head"><label for="speed">Airspeed</label><span class="num" id="speedN">0.100<small> lu</small></span></div>
+          <input type="range" id="speed" min="0.03" max="0.12" step="0.005" value="0.10" />
+        </div>
+
+        <div class="ctrl">
+          <div class="head"><label for="visc">Viscosity <small style="color:var(--ink-faint)">(↓ = higher Re)</small></label><span class="num" id="viscN">0.020</span></div>
+          <input type="range" id="visc" min="0.006" max="0.05" step="0.002" value="0.020" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Airfoil geometry</h2>
+
+        <div class="ctrl">
+          <div class="head"><label for="thick">Thickness</label><span class="num" id="thickN">12<small>%</small></span></div>
+          <input type="range" id="thick" min="6" max="24" step="1" value="12" />
+        </div>
+
+        <div class="ctrl">
+          <div class="head"><label for="camber">Camber</label><span class="num" id="camberN">2<small>%</small></span></div>
+          <input type="range" id="camber" min="0" max="9" step="1" value="2" />
+        </div>
+
+        <div class="ctrl">
+          <div class="head"><label for="chord">Chord length</label><span class="num" id="chordN">38<small>%</small></span></div>
+          <input type="range" id="chord" min="24" max="50" step="1" value="38" />
+        </div>
+        <div class="hint" id="nacaName">NACA 2412 · classic general-aviation section</div>
+      </div>
+
+      <div class="card">
+        <h2>Visualization</h2>
+        <div class="seg" id="modeSeg">
+          <button data-mode="vort" class="active">Vorticity</button>
+          <button data-mode="speed">Speed</button>
+          <button data-mode="press">Pressure</button>
+        </div>
+        <div style="height:10px"></div>
+        <div class="btnrow">
+          <button class="btn" id="tracersBtn" aria-pressed="true">Streamlines: On</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Lift curve · C<sub>L</sub> vs α</h2>
+        <div class="curvewrap">
+          <canvas id="liftCurve" width="286" height="150"></canvas>
+        </div>
+        <div class="curvelabels"><span>−18°</span><span>0°</span><span>+18°</span></div>
+        <div class="hint">Traces as you sweep α. Watch C<sub>L</sub> climb, then collapse at the stall.</div>
+      </div>
+
+      <div class="card">
+        <h2>Presets</h2>
+        <div class="presets">
+          <button class="chip" data-preset="cruise">Cruise<small>2412 · α 4°</small></button>
+          <button class="chip" data-preset="stall">Stall<small>α 16° · sep.</small></button>
+          <button class="chip" data-preset="thin">Thin racer<small>08% · high Re</small></button>
+          <button class="chip" data-preset="glider">High-lift<small>camber 6%</small></button>
+        </div>
+        <div style="height:10px"></div>
+        <div class="btnrow">
+          <button class="btn primary" id="playBtn">⏸ Pause</button>
+          <button class="btn" id="resetBtn">↺ Reset flow</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <b>Method.</b> Incompressible flow via the lattice-Boltzmann method (D2Q9 lattice, BGK collision) stepped ~10× per frame. The wing is a NACA 4-digit section rasterized onto the lattice and rotated to the set angle of attack; bounce-back at the surface enforces no-slip and yields C<sub>L</sub>/C<sub>D</sub> by momentum exchange. Numbers are in lattice units — the trends (lift rising with α, drag rising faster, the stall break) are the physics, not the absolute magnitudes.
+  </footer>
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ---------------------------------------------------------------------------
+  //  Lattice-Boltzmann D2Q9 solver
+  // ---------------------------------------------------------------------------
+  const cvs = document.getElementById('sim');
+  const xdim = cvs.width, ydim = cvs.height;
+  const ctx = cvs.getContext('2d');
+  const img = ctx.createImageData(xdim, ydim);
+  const pix = img.data;
+  for (let i=0;i<pix.length;i+=4) pix[i+3]=255;
+
+  const four9ths = 4/9, one9th = 1/9, one36th = 1/36;
+  const N = xdim*ydim;
+  const F = () => new Float32Array(N);
+  let n0=F(),nN=F(),nS=F(),nE=F(),nW=F(),nNE=F(),nNW=F(),nSE=F(),nSW=F();
+  let rho=F(),ux=F(),uy=F(),curl=F();
+  let barrier = new Uint8Array(N);
+
+  // simulation parameters (live)
+  const P = { u0:0.10, visc:0.020, aoa:6, thick:0.12, camber:0.02, camberPos:0.4, chord:0.38 };
+
+  function equilibToward(i, vx, vy, r){
+    const ux3=3*vx, uy3=3*vy, ux2=vx*vx, uy2=vy*vy, uxuy2=2*vx*vy;
+    const u2=ux2+uy2, u215=1.5*u2;
+    n0[i]  = four9ths*r*(1-u215);
+    nE[i]  = one9th*r*(1+ux3+4.5*ux2-u215);
+    nW[i]  = one9th*r*(1-ux3+4.5*ux2-u215);
+    nN[i]  = one9th*r*(1+uy3+4.5*uy2-u215);
+    nS[i]  = one9th*r*(1-uy3+4.5*uy2-u215);
+    nNE[i] = one36th*r*(1+ux3+uy3+4.5*(u2+uxuy2)-u215);
+    nSE[i] = one36th*r*(1+ux3-uy3+4.5*(u2-uxuy2)-u215);
+    nNW[i] = one36th*r*(1-ux3+uy3+4.5*(u2-uxuy2)-u215);
+    nSW[i] = one36th*r*(1-ux3-uy3+4.5*(u2+uxuy2)-u215);
+    rho[i]=r; ux[i]=vx; uy[i]=vy;
+  }
+
+  function initFluid(){
+    for (let y=0;y<ydim;y++) for (let x=0;x<xdim;x++) equilibToward(x+y*xdim, P.u0, 0, 1);
+    clDataReset();
+  }
+
+  // Force free-stream on the tunnel walls each step; zero-gradient outflow on the right.
+  function setBoundaries(){
+    const u0=P.u0;
+    for (let x=0;x<xdim;x++){
+      equilibToward(x+0*xdim, u0,0,1);
+      equilibToward(x+(ydim-1)*xdim, u0,0,1);
+    }
+    for (let y=0;y<ydim;y++){
+      equilibToward(0+y*xdim, u0,0,1);
+      // right column: copy neighbour (open outflow)
+      const r=(xdim-1)+y*xdim, s=(xdim-2)+y*xdim;
+      n0[r]=n0[s];nN[r]=nN[s];nS[r]=nS[s];nE[r]=nE[s];nW[r]=nW[s];
+      nNE[r]=nNE[s];nNW[r]=nNW[s];nSE[r]=nSE[s];nSW[r]=nSW[s];
+    }
+  }
+
+  function collide(){
+    const omega = 1/(3*P.visc+0.5);
+    for (let y=1;y<ydim-1;y++){
+      for (let x=1;x<xdim-1;x++){
+        const i=x+y*xdim;
+        if (barrier[i]) continue;
+        const r = n0[i]+nN[i]+nS[i]+nE[i]+nW[i]+nNW[i]+nNE[i]+nSW[i]+nSE[i];
+        rho[i]=r;
+        const vx = (nE[i]+nNE[i]+nSE[i]-nW[i]-nNW[i]-nSW[i])/r;
+        const vy = (nN[i]+nNE[i]+nNW[i]-nS[i]-nSE[i]-nSW[i])/r;
+        ux[i]=vx; uy[i]=vy;
+        const one9r=one9th*r, one36r=one36th*r;
+        const ux3=3*vx, uy3=3*vy, ux2=vx*vx, uy2=vy*vy, uxuy2=2*vx*vy;
+        const u2=ux2+uy2, u215=1.5*u2;
+        n0[i]  += omega*(four9ths*r*(1-u215)-n0[i]);
+        nE[i]  += omega*(one9r*(1+ux3+4.5*ux2-u215)-nE[i]);
+        nW[i]  += omega*(one9r*(1-ux3+4.5*ux2-u215)-nW[i]);
+        nN[i]  += omega*(one9r*(1+uy3+4.5*uy2-u215)-nN[i]);
+        nS[i]  += omega*(one9r*(1-uy3+4.5*uy2-u215)-nS[i]);
+        nNE[i] += omega*(one36r*(1+ux3+uy3+4.5*(u2+uxuy2)-u215)-nNE[i]);
+        nSE[i] += omega*(one36r*(1+ux3-uy3+4.5*(u2-uxuy2)-u215)-nSE[i]);
+        nNW[i] += omega*(one36r*(1-ux3+uy3+4.5*(u2-uxuy2)-u215)-nNW[i]);
+        nSW[i] += omega*(one36r*(1-ux3-uy3+4.5*(u2+uxuy2)-u215)-nSW[i]);
+      }
+    }
+  }
+
+  let Fx=0, Fy=0;
+  function stream(){
+    for (let y=ydim-2;y>0;y--) for (let x=1;x<xdim-1;x++){
+      nN[x+y*xdim]  = nN[x+(y-1)*xdim];
+      nNW[x+y*xdim] = nNW[x+1+(y-1)*xdim];
+    }
+    for (let y=ydim-2;y>0;y--) for (let x=xdim-2;x>0;x--){
+      nE[x+y*xdim]  = nE[x-1+y*xdim];
+      nNE[x+y*xdim] = nNE[x-1+(y-1)*xdim];
+    }
+    for (let y=1;y<ydim-1;y++) for (let x=xdim-2;x>0;x--){
+      nS[x+y*xdim]  = nS[x+(y+1)*xdim];
+      nSE[x+y*xdim] = nSE[x-1+(y+1)*xdim];
+    }
+    for (let y=1;y<ydim-1;y++) for (let x=1;x<xdim-1;x++){
+      nW[x+y*xdim]  = nW[x+1+y*xdim];
+      nSW[x+y*xdim] = nSW[x+1+(y+1)*xdim];
+    }
+    // bounce-back off barriers + momentum-exchange force
+    Fx=0; Fy=0;
+    for (let y=1;y<ydim-1;y++) for (let x=1;x<xdim-1;x++){
+      const i=x+y*xdim;
+      if (!barrier[i]) continue;
+      // populations that streamed into this solid cell
+      const e=nE[i],w=nW[i],n=nN[i],s=nS[i],ne=nNE[i],nw=nNW[i],se=nSE[i],sw=nSW[i];
+      Fx += (e+ne+se) - (w+nw+sw);
+      Fy += (n+ne+nw) - (s+se+sw);
+      // reflect into neighbours
+      nE[x+1+y*xdim]      += w;
+      nW[x-1+y*xdim]      += e;
+      nN[x+(y+1)*xdim]    += s;
+      nS[x+(y-1)*xdim]    += n;
+      nNE[x+1+(y+1)*xdim] += sw;
+      nNW[x-1+(y+1)*xdim] += se;
+      nSE[x+1+(y-1)*xdim] += nw;
+      nSW[x-1+(y-1)*xdim] += ne;
+      // clear solid cell
+      n0[i]=nN[i]=nS[i]=nE[i]=nW[i]=nNE[i]=nNW[i]=nSE[i]=nSW[i]=0;
+    }
+  }
+
+  function computeCurl(){
+    for (let y=1;y<ydim-1;y++) for (let x=1;x<xdim-1;x++){
+      const i=x+y*xdim;
+      curl[i] = (uy[i+1]-uy[i-1]) - (ux[i+xdim]-ux[i-xdim]);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  //  NACA 4-digit airfoil → barrier raster
+  // ---------------------------------------------------------------------------
+  let polyX=new Float32Array(0), polyY=new Float32Array(0);
+  function buildPolygon(){
+    const m=P.camber, p=P.camberPos, t=P.thick;
+    const chordPx = P.chord*xdim;
+    const pivotX = 0.30*xdim + chordPx*0.25; // quarter-chord pivot near tunnel front
+    const pivotY = ydim*0.5;
+    const a = P.aoa*Math.PI/180;             // + AoA = nose up: TE swings down (+y), LE up (-y)
+    const ca=Math.cos(a), sa=Math.sin(a);
+    const M=60;
+    const up=new Array(M+1), lo=new Array(M+1);
+    for (let k=0;k<=M;k++){
+      // cosine spacing → dense near LE/TE
+      const beta = Math.PI*k/M;
+      const xc = 0.5*(1-Math.cos(beta));
+      const yt = 5*t*(0.2969*Math.sqrt(xc) -0.1260*xc -0.3516*xc*xc +0.2843*xc*xc*xc -0.1015*xc*xc*xc*xc);
+      let yc, dy;
+      if (m<=0){ yc=0; dy=0; }
+      else if (xc<p){ yc=m/(p*p)*(2*p*xc-xc*xc); dy=2*m/(p*p)*(p-xc); }
+      else { yc=m/((1-p)*(1-p))*((1-2*p)+2*p*xc-xc*xc); dy=2*m/((1-p)*(1-p))*(p-xc); }
+      const th=Math.atan(dy), st=Math.sin(th), ct=Math.cos(th);
+      up[k]={x:xc-yt*st, y:yc+yt*ct};
+      lo[k]={x:xc+yt*st, y:yc-yt*ct};
+    }
+    // assemble outline: upper LE→TE, lower TE→LE
+    const pts=[];
+    for (let k=0;k<=M;k++) pts.push(up[k]);
+    for (let k=M;k>=0;k--) pts.push(lo[k]);
+    // scale (chord), place, rotate about pivot. airfoil local x:0..1, y small
+    const n=pts.length;
+    polyX=new Float32Array(n); polyY=new Float32Array(n);
+    for (let k=0;k<n;k++){
+      // local coords centred so pivot is at quarter chord
+      let lx=(pts[k].x-0.25)*chordPx;
+      let ly=(pts[k].y)*chordPx;           // y-down screen coords; +y camber sits below
+      // note: NACA +camber is "up" in aero convention → flip to screen (up = -y)
+      ly = -ly;
+      const rx = lx*ca - ly*sa;
+      const ry = lx*sa + ly*ca;
+      polyX[k]=pivotX+rx;
+      polyY[k]=pivotY+ry;
+    }
+  }
+
+  function rasterize(){
+    const old = barrier;
+    barrier = new Uint8Array(N);
+    // bounding box
+    let minx=xdim,maxx=0,miny=ydim,maxy=0;
+    for (let k=0;k<polyX.length;k++){
+      minx=Math.min(minx,polyX[k]); maxx=Math.max(maxx,polyX[k]);
+      miny=Math.min(miny,polyY[k]); maxy=Math.max(maxy,polyY[k]);
+    }
+    minx=Math.max(1,Math.floor(minx)); maxx=Math.min(xdim-2,Math.ceil(maxx));
+    miny=Math.max(1,Math.floor(miny)); maxy=Math.min(ydim-2,Math.ceil(maxy));
+    const np=polyX.length;
+    for (let y=miny;y<=maxy;y++){
+      const py=y+0.5;
+      for (let x=minx;x<=maxx;x++){
+        const px=x+0.5;
+        // ray cast
+        let inside=false;
+        for (let a=0,b=np-1;a<np;b=a++){
+          const ax=polyX[a],ay=polyY[a],bx=polyX[b],by=polyY[b];
+          if (((ay>py)!==(by>py)) && (px < (bx-ax)*(py-ay)/(by-ay)+ax)) inside=!inside;
+        }
+        if (inside) barrier[x+y*xdim]=1;
+      }
+    }
+    // any cell freed (solid→fluid) gets re-seeded to free-stream so no voids
+    for (let i=0;i<N;i++){
+      if (old[i] && !barrier[i]) equilibToward(i, P.u0, 0, 1);
+    }
+  }
+
+  function rebuildAirfoil(){ buildPolygon(); rasterize(); }
+
+  // ---------------------------------------------------------------------------
+  //  Tracer particles (streamlines)
+  // ---------------------------------------------------------------------------
+  let tracers=[];
+  const NTR=380;
+  function seedTracers(){
+    tracers=[];
+    for (let k=0;k<NTR;k++) tracers.push({x:Math.random()*xdim, y:Math.random()*ydim,
+                                         px:0,py:0});
+  }
+  function moveTracers(){
+    for (const t of tracers){
+      const xi=t.x|0, yi=t.y|0;
+      t.px=t.x; t.py=t.y;
+      if (xi<1||xi>=xdim-1||yi<1||yi>=ydim-1){ respawn(t); continue; }
+      const i=xi+yi*xdim;
+      if (barrier[i]){ respawn(t); continue; }
+      t.x += ux[i]*2.2;
+      t.y += uy[i]*2.2;
+      if (t.x>=xdim-1||t.x<1||t.y<1||t.y>=ydim-1) respawn(t);
+    }
+  }
+  function respawn(t){ t.x=1+Math.random()*2; t.y=Math.random()*ydim; t.px=t.x; t.py=t.y; }
+
+  // ---------------------------------------------------------------------------
+  //  Colour maps
+  // ---------------------------------------------------------------------------
+  function makeRamp(stops){
+    // stops: array of [t, r,g,b]; returns fn(t01)->[r,g,b]
+    return function(v){
+      if (v<=stops[0][0]) return stops[0];
+      for (let i=1;i<stops.length;i++){
+        if (v<=stops[i][0]){
+          const a=stops[i-1], b=stops[i];
+          const f=(v-a[0])/(b[0]-a[0]);
+          return [v, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f, a[3]+(b[3]-a[3])*f];
+        }
+      }
+      return stops[stops.length-1];
+    };
+  }
+  const plasma = makeRamp([
+    [0.0, 13,8,135],[0.25,126,3,168],[0.5,204,71,120],[0.75,248,149,64],[1.0,240,249,33]
+  ]);
+  const speedRamp = makeRamp([
+    [0.0, 8,12,24],[0.35,20,70,120],[0.6,32,150,180],[0.8,120,220,190],[1.0,245,250,220]
+  ]);
+
+  let mode='vort';
+  function render(){
+    computeCurl();
+    for (let y=0;y<ydim;y++){
+      for (let x=0;x<xdim;x++){
+        const i=x+y*xdim;
+        const off=(x+y*xdim)*4;
+        let r,g,b;
+        if (barrier[i]){
+          r=18;g=24;b=32;
+        } else if (mode==='vort'){
+          let c=curl[i]*14;
+          // suppress boundary curl artifacts at the forced tunnel walls/outflow
+          if (x<2||x>xdim-3||y<2||y>ydim-3) c=0;
+          if (c>1)c=1; if(c<-1)c=-1;
+          if (c>=0){ // CCW → cyan/red? use warm for CCW, cool for CW
+            r=8+c*247; g=14+c*40; b=20+c*40;
+          } else {
+            const m=-c; r=8+m*30; g=14+m*120; b=24+m*247;
+          }
+        } else if (mode==='speed'){
+          let sp=Math.sqrt(ux[i]*ux[i]+uy[i]*uy[i])/(P.u0*1.9);
+          if (sp>1)sp=1;
+          const cc=speedRamp(sp); r=cc[1];g=cc[2];b=cc[3];
+        } else { // pressure ~ rho
+          let dp=(rho[i]-1)*3.2;
+          if (dp>1)dp=1; if(dp<-1)dp=-1;
+          if (dp>=0){ r=8+dp*245; g=20+dp*120; b=24; }         // high pressure → amber/red
+          else { const m=-dp; r=10; g=40+m*90; b=40+m*210; }   // low pressure → blue
+        }
+        pix[off]=r; pix[off+1]=g; pix[off+2]=b;
+      }
+    }
+    ctx.putImageData(img,0,0);
+
+    // streamlines overlay
+    if (tracersOn){
+      ctx.save();
+      ctx.globalCompositeOperation='lighter';
+      ctx.strokeStyle='rgba(220,235,250,0.5)';
+      ctx.lineWidth=0.7;
+      ctx.beginPath();
+      for (const t of tracers){
+        if (Math.abs(t.x-t.px)>xdim*0.5) continue;
+        ctx.moveTo(t.px,t.py); ctx.lineTo(t.x,t.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    // crisp airfoil outline
+    if (polyX.length){
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(polyX[0],polyY[0]);
+      for (let k=1;k<polyX.length;k++) ctx.lineTo(polyX[k],polyY[k]);
+      ctx.closePath();
+      ctx.fillStyle='#0c1118'; ctx.fill();
+      ctx.lineWidth=0.9; ctx.strokeStyle='rgba(255,176,32,0.85)'; ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  //  Aerodynamic coefficients
+  // ---------------------------------------------------------------------------
+  let clS=0, cdS=0;                     // smoothed
+  const qDyn = () => 0.5*1*P.u0*P.u0*(P.chord*xdim); // 0.5 rho V^2 * chord
+  function updateCoeffs(){
+    const q=qDyn();
+    // momentum exchange transfers 2x each bounced population. Lift acts upward
+    // (screen -y) for a nose-up wing, so C_L uses -Fy; drag is downstream (+x).
+    const clInst = 2*(-Fy)/q;
+    const cdInst = 2*(Fx)/q;
+    clS += 0.03*(clInst-clS);
+    cdS += 0.03*(cdInst-cdS);
+  }
+
+  // ---------------------------------------------------------------------------
+  //  Lift-curve store
+  // ---------------------------------------------------------------------------
+  const AOA_MIN=-18, AOA_MAX=18;
+  let clData;
+  function clDataReset(){ clData = new Array(AOA_MAX-AOA_MIN+1).fill(null); }
+  const lc = document.getElementById('liftCurve');
+  const lctx = lc.getContext('2d');
+  function drawLiftCurve(){
+    const w=lc.width,h=lc.height;
+    lctx.clearRect(0,0,w,h);
+    lctx.fillStyle='#0a0f16'; lctx.fillRect(0,0,w,h);
+    const padL=6,padR=6,padT=8,padB=8;
+    const X=a=>padL+(a-AOA_MIN)/(AOA_MAX-AOA_MIN)*(w-padL-padR);
+    const clMax=1.2;
+    const Y=c=>{ let yy=h/2 - (c/clMax)*(h/2-padT); return yy; };
+    // grid
+    lctx.strokeStyle='#16212e'; lctx.lineWidth=1;
+    lctx.beginPath(); lctx.moveTo(X(0),padT); lctx.lineTo(X(0),h-padB); lctx.stroke();
+    lctx.beginPath(); lctx.moveTo(padL,h/2); lctx.lineTo(w-padR,h/2); lctx.stroke();
+    // stored curve
+    lctx.strokeStyle='#38bdf8'; lctx.lineWidth=1.8; lctx.lineJoin='round';
+    lctx.beginPath(); let started=false;
+    for (let a=AOA_MIN;a<=AOA_MAX;a++){
+      const v=clData[a-AOA_MIN];
+      if (v===null){ started=false; continue; }
+      const px=X(a),py=Y(v);
+      if (!started){ lctx.moveTo(px,py); started=true; } else lctx.lineTo(px,py);
+    }
+    lctx.stroke();
+    // current point
+    const ca=Math.round(P.aoa);
+    const cv=clData[Math.max(0,Math.min(clData.length-1,ca-AOA_MIN))];
+    if (cv!==null){
+      const px=X(P.aoa),py=Y(cv);
+      lctx.fillStyle='#ffb020';
+      lctx.beginPath(); lctx.arc(px,py,3.4,0,7); lctx.fill();
+      lctx.strokeStyle='rgba(255,176,32,.35)'; lctx.lineWidth=1;
+      lctx.beginPath(); lctx.moveTo(px,padT); lctx.lineTo(px,h-padB); lctx.stroke();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  //  Main loop
+  // ---------------------------------------------------------------------------
+  let running=true, tracersOn=true;
+  const STEPS=10;
+  let frameCount=0;
+
+  function step(){
+    for (let s=0;s<STEPS;s++){ setBoundaries(); collide(); stream(); }
+    // NaN guard
+    if (!isFinite(rho[(ydim>>1)*xdim + (xdim>>1)])){ initFluid(); }
+    updateCoeffs();
+    moveTracers();
+    // record lift curve for the current AoA bucket
+    const bucket=Math.round(P.aoa)-AOA_MIN;
+    if (bucket>=0 && bucket<clData.length){
+      if (clData[bucket]===null) clData[bucket]=clS;
+      else clData[bucket]+=0.08*(clS-clData[bucket]);
+    }
+  }
+
+  const tCl=document.getElementById('tCl'), tCd=document.getElementById('tCd'),
+        tLD=document.getElementById('tLD'), tAoa=document.getElementById('tAoa'),
+        tRe=document.getElementById('tRe'), tMach=document.getElementById('tMach'),
+        stallFlag=document.getElementById('stallFlag');
+
+  function updateHUD(){
+    tCl.textContent=clS.toFixed(2);
+    tCd.textContent=cdS.toFixed(3);
+    const ld = Math.abs(cdS)>1e-4 ? (clS/cdS) : 0;
+    tLD.textContent=(isFinite(ld)?ld:0).toFixed(1);
+    tAoa.innerHTML=P.aoa.toFixed(1)+'<small>°</small>';
+    const Re = (P.u0*(P.chord*xdim)/P.visc);
+    tRe.textContent = Re>=1000 ? (Re/1000).toFixed(1)+'k' : Re.toFixed(0);
+    tMach.textContent = (P.u0/0.577).toFixed(2);
+    // stall heuristic: high AoA and L/D collapsing
+    const stalled = (Math.abs(P.aoa)>=13 && clS/Math.max(cdS,1e-3) < 4.5);
+    stallFlag.classList.toggle('on', stalled);
+  }
+
+  function loop(){
+    if (running) step();
+    render();
+    if ((frameCount++ & 1)===0){ updateHUD(); drawLiftCurve(); }
+    requestAnimationFrame(loop);
+  }
+
+  // ---------------------------------------------------------------------------
+  //  Controls
+  // ---------------------------------------------------------------------------
+  const $=id=>document.getElementById(id);
+  function nacaLabel(){
+    const m=Math.round(P.camber*100), p=Math.round(P.camberPos*10), t=Math.round(P.thick*100);
+    const code = (m===0? '00' : (''+m+p)) + (t<10?('0'+t):(''+t));
+    return 'NACA '+code;
+  }
+  function syncLabels(){
+    $('aoaN').innerHTML=P.aoa.toFixed(1)+'<small>°</small>';
+    $('speedN').innerHTML=P.u0.toFixed(3)+'<small> lu</small>';
+    $('viscN').textContent=P.visc.toFixed(3);
+    $('thickN').innerHTML=Math.round(P.thick*100)+'<small>%</small>';
+    $('camberN').innerHTML=Math.round(P.camber*100)+'<small>%</small>';
+    $('chordN').innerHTML=Math.round(P.chord*100)+'<small>%</small>';
+    $('nacaName').textContent=nacaLabel()+(P.camber>0?' · cambered section':' · symmetric section');
+  }
+
+  $('aoa').addEventListener('input',e=>{ P.aoa=parseFloat(e.target.value); rebuildAirfoil(); syncLabels(); });
+  $('speed').addEventListener('input',e=>{ P.u0=parseFloat(e.target.value); syncLabels(); });
+  $('visc').addEventListener('input',e=>{ P.visc=parseFloat(e.target.value); syncLabels(); });
+  $('thick').addEventListener('input',e=>{ P.thick=parseInt(e.target.value)/100; rebuildAirfoil(); syncLabels(); });
+  $('camber').addEventListener('input',e=>{ P.camber=parseInt(e.target.value)/100; rebuildAirfoil(); syncLabels(); });
+  $('chord').addEventListener('input',e=>{ P.chord=parseInt(e.target.value)/100; rebuildAirfoil(); syncLabels(); });
+
+  // visualization mode
+  const legName=$('legName'), legBar=$('legBar'), legLo=$('legLo'), legHi=$('legHi');
+  function setLegend(){
+    if (mode==='vort'){
+      legName.textContent='Vorticity';
+      legBar.style.background='linear-gradient(90deg,#0a34f7,#0a0e18,#f7280a)';
+      legLo.textContent='CW'; legHi.textContent='CCW';
+    } else if (mode==='speed'){
+      legName.textContent='Flow speed';
+      legBar.style.background='linear-gradient(90deg,#080c18,#144678,#20a0b4,#f5fadc)';
+      legLo.textContent='slow'; legHi.textContent='fast';
+    } else {
+      legName.textContent='Pressure';
+      legBar.style.background='linear-gradient(90deg,#0a4bd2,#0a0e18,#f57814)';
+      legLo.textContent='low'; legHi.textContent='high';
+    }
+  }
+  document.querySelectorAll('#modeSeg button').forEach(b=>{
+    b.addEventListener('click',()=>{
+      document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.remove('active'));
+      b.classList.add('active'); mode=b.dataset.mode; setLegend();
+    });
+  });
+
+  const tracersBtn=$('tracersBtn');
+  tracersBtn.addEventListener('click',()=>{
+    tracersOn=!tracersOn;
+    tracersBtn.textContent='Streamlines: '+(tracersOn?'On':'Off');
+    tracersBtn.setAttribute('aria-pressed', tracersOn);
+    if (tracersOn) seedTracers();
+  });
+
+  const playBtn=$('playBtn');
+  playBtn.addEventListener('click',()=>{
+    running=!running;
+    playBtn.textContent = running ? '⏸ Pause' : '▶ Run';
+  });
+  $('resetBtn').addEventListener('click',()=>{ initFluid(); seedTracers(); });
+
+  // presets
+  const PRESETS={
+    cruise:{aoa:4, u0:0.10, visc:0.020, thick:0.12, camber:0.02, chord:0.38},
+    stall: {aoa:16,u0:0.10, visc:0.014, thick:0.14, camber:0.02, chord:0.40},
+    thin:  {aoa:3, u0:0.11, visc:0.008, thick:0.08, camber:0.00, chord:0.34},
+    glider:{aoa:6, u0:0.09, visc:0.022, thick:0.12, camber:0.06, chord:0.42},
+  };
+  function applyPreset(k){
+    const s=PRESETS[k]; if(!s) return;
+    P.aoa=s.aoa; P.u0=s.u0; P.visc=s.visc; P.thick=s.thick; P.camber=s.camber; P.chord=s.chord;
+    $('aoa').value=s.aoa; $('speed').value=s.u0; $('visc').value=s.visc;
+    $('thick').value=Math.round(s.thick*100); $('camber').value=Math.round(s.camber*100);
+    $('chord').value=Math.round(s.chord*100);
+    syncLabels(); rebuildAirfoil(); initFluid(); seedTracers();
+  }
+  document.querySelectorAll('.chip').forEach(c=>c.addEventListener('click',()=>applyPreset(c.dataset.preset)));
+
+  // ---------------------------------------------------------------------------
+  //  Boot
+  // ---------------------------------------------------------------------------
+  syncLabels(); setLegend();
+  initFluid(); rebuildAirfoil(); seedTracers();
+  loop();
+})();
+</script>
